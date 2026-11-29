@@ -89,10 +89,10 @@ use crate::{
 const NUM_TIMG: usize = 1 + cfg!(timergroup_timg1) as usize;
 
 cfg_select! {
-    // We need no locks when a TIMG has a single timer, and we don't need locks for ESP32
-    // and S2 where the effective interrupt enable register (config) is not shared between
-    // the timers.
-    all(timergroup_timg_has_timer1, not(any(esp32, esp32s2))) => {
+    // We need no locks when a TIMG has a single timer. ESP32 and S2 take the lock too: their
+    // effective interrupt enable (config) is per timer, but `int_ena`, which Espressif's QEMU
+    // honours, is shared between the timers.
+    timergroup_timg_has_timer1 => {
         use esp_sync::RawMutex;
         static INT_ENA_LOCK: [RawMutex; NUM_TIMG] = [const { RawMutex::new() }; NUM_TIMG];
     }
@@ -520,6 +520,14 @@ impl Timer<'_> {
                 // without int_ena enabling them. We use level interrupts so that we have a status
                 // bit available.
                 self.t().config().modify(|_, w| w.level_int_en().bit(state));
+                // Espressif's QEMU does gate the alarm interrupt on `int_ena`, so without it no
+                // timer interrupt ever arrives there; set it as the other chips do. Harmless on
+                // hardware, where the bit is ignored.
+                INT_ENA_LOCK[self.timer_group() as usize].lock(|| {
+                    self.register_block()
+                        .int_ena()
+                        .modify(|_, w| w.t(self.timer_number()).bit(state));
+                });
             }
             timergroup_timg_has_timer1 => {
                 INT_ENA_LOCK[self.timer_group() as usize].lock(|| {
