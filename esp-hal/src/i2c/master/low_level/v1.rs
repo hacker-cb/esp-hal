@@ -95,21 +95,23 @@ pub(super) fn reset_fifo(driver: &Driver<'_>) {
         .write(|w| w.rxfifo_full().clear_bit_by_one());
 }
 
-/// Reads one byte of the RX FIFO through its AHB address, as `write_fifo`
-/// writes through it. Read through the DPORT address the ESP32 may halt a
-/// FIFO read an interrupt cut into and repeat or drop a byte (errata: "CPU
-/// subsequent access halted when get interrupted",
-/// https://docs.espressif.com/projects/esp-chip-errata/en/latest/esp32/03-errata-description/esp32/cpu-subsequent-access-halted-when-get-interrupted.html):
-/// a byte lost in the middle of a read shifts the rest of it, with no error
-/// on the bus. The AHB address has no such access.
+/// Reads one byte of the RX FIFO through its DPORT address, guarded as
+/// ESP-IDF's `DPORT_REG_READ` guards it.
+///
+/// An interrupt that cuts into a DPORT read may make the CPU halt and repeat
+/// it (errata: "CPU subsequent access halted when get interrupted",
+/// https://docs.espressif.com/projects/esp-chip-errata/en/latest/esp32/03-errata-description/esp32/cpu-subsequent-access-halted-when-get-interrupted.html);
+/// on a FIFO the repeated read pops a second byte, and the rest of the
+/// transfer shifts by one with no error on the bus. The FIFO cannot be read
+/// through its AHB address instead: the errata rule that out ("Software
+/// cannot use AHB addresses to read FIFO"). So the read runs with interrupts
+/// masked, right after a dummy read of an APB register (UART0's `DATE`), as
+/// ESP-IDF's `esp_dport_access_reg_read` does it.
 pub(super) fn read_fifo(register_block: &RegisterBlock) -> u8 {
-    let peri_offset =
-        register_block as *const _ as usize - crate::peripherals::I2C0::ptr() as usize;
-    let fifo_ptr =
-        (property!("i2c_master.i2c0_data_register_ahb_address") + peri_offset) as *const u32;
-    // SAFETY: the AHB alias of this I2C instance's FIFO data register, the
-    // same one `write_fifo` writes; reading it pops one byte of the RX FIFO.
-    unsafe { (fifo_ptr.read_volatile() & 0xff) as u8 }
+    crate::interrupt::free(|| {
+        let _ = crate::peripherals::UART0::regs().date().read();
+        register_block.data().read().fifo_rdata().bits()
+    })
 }
 
 pub(super) fn write_fifo(register_block: &RegisterBlock, data: u8) {
