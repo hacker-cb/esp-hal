@@ -98,15 +98,16 @@ pub(super) fn reset_fifo(driver: &Driver<'_>) {
 /// Reads one byte of the RX FIFO through its DPORT address, guarded as
 /// ESP-IDF's `DPORT_REG_READ` guards it.
 ///
-/// An interrupt that cuts into a DPORT read may make the CPU halt and repeat
-/// it (errata: "CPU subsequent access halted when get interrupted",
-/// https://docs.espressif.com/projects/esp-chip-errata/en/latest/esp32/03-errata-description/esp32/cpu-subsequent-access-halted-when-get-interrupted.html);
-/// on a FIFO the repeated read pops a second byte, and the rest of the
-/// transfer shifts by one with no error on the bus. The FIFO cannot be read
-/// through its AHB address instead: the errata rule that out ("Software
-/// cannot use AHB addresses to read FIFO"). So the read runs with interrupts
-/// masked, right after a dummy read of an APB register (UART0's `DATE`), as
-/// ESP-IDF's `esp_dport_access_reg_read` does it.
+/// Read plainly, the FIFO loses bytes: ESP-IDF's `i2c_ll_read_rxfifo` for the
+/// ESP32 notes a "known issue that hardware read fifo will cause data lose,
+/// (fifo pointer jump over a random address)" and reads through
+/// `DPORT_REG_READ` to avoid it. A byte lost inside a transfer shifts the
+/// rest of it, with no error on the bus. The FIFO cannot be read through its
+/// AHB address instead: the errata rule that out (CPU-3.3: "Software cannot
+/// use AHB addresses to read FIFO"; CPU-3.18: AHB FIFO read "No such feature,
+/// unpredictable results"). So the read runs with interrupts masked, right
+/// after a dummy read of an APB register (UART0's `DATE`), as ESP-IDF's
+/// `esp_dport_access_reg_read` does it.
 pub(super) fn read_fifo(register_block: &RegisterBlock) -> u8 {
     crate::interrupt::free(|| {
         let _ = crate::peripherals::UART0::regs().date().read();
