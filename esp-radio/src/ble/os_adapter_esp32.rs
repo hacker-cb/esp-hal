@@ -546,16 +546,22 @@ pub(crate) unsafe extern "C" fn coex_wifi_channel_get(
 pub(crate) unsafe extern "C" fn set_isr(n: i32, f: unsafe extern "C" fn(), arg: *const ()) -> i32 {
     trace!("set_isr called {} {:?} {:?}", n, f, arg);
 
+    // The controller's interrupts sit above the level-1 handlers - the
+    // scheduler's timer, an interrupt executor at its lowest level, the
+    // drivers' async handlers - so none of them delays the end of a
+    // connection event. At level 1 with them, a late end-of-event ISR trips
+    // `ASSERT_PARAM(..), in lld_evt.c at line 2412` in the controller
+    // (espressif/esp-idf#18336); ESP-IDF runs these handlers at level 4.
     match n {
         5 => unsafe {
             ISR_INTERRUPT_5.set(f as *const c_void, arg.cast());
-            BT::steal().enable_rwbt_interrupt(Priority::Priority1);
-            BT::steal().enable_rwble_interrupt(Priority::Priority1);
+            BT::steal().enable_rwbt_interrupt(Priority::Priority2);
+            BT::steal().enable_rwble_interrupt(Priority::Priority2);
         },
         7 => ISR_INTERRUPT_7.set(f as *const c_void, arg.cast()),
         8 => unsafe {
             ISR_INTERRUPT_8.set(f as *const c_void, arg.cast());
-            BT::steal().enable_bb_interrupt(Priority::Priority1);
+            BT::steal().enable_bb_interrupt(Priority::Priority2);
         },
         _ => panic!("set_isr - unsupported interrupt number {}", n),
     }
