@@ -225,9 +225,9 @@ options:
       `.rodata` and copied in by `__post_init`, before `main`. The APP CPU's cache stays
       off, so the second core cannot be started. The second-stage bootloader runs from
       that block: an image's `.appcache.text` must be moved to its load address before it
-      is flashed. The hook must not name code that runs before `__post_init` (`__pre_init`,
-      the start-up itself), nor can it take what `rwtext.x` places first (`#[ram]`,
-      'rwtext_hook.x'). Needs `rt`."
+      is flashed. The hook must not name code that runs before the copy — `__pre_init`, the
+      start-up, `__post_init` and `__init_hot_text` themselves —, nor can it take what
+      `rwtext.x` places first (`#[ram]`, 'rwtext_hook.x'). Needs `rt`."
     default:
       - value: false
     active: "esp32"
@@ -238,7 +238,8 @@ options:
       in by `__post_init` at every start, a wake from deep sleep among them. Only the PRO
       CPU reaches RTC FAST memory: the code must not run on the APP CPU. An image's
       `.rtc_fast.hot` must be moved to its load address before it is flashed. The hook
-      must not name code that runs before `__post_init`, nor can it take what `rwtext.x`
+      must not name code that runs before the copy — `__pre_init`, the start-up,
+      `__post_init` and `__init_hot_text` themselves —, nor can it take what `rwtext.x`
       places first. Needs `rt`."
     default:
       - value: false

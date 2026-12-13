@@ -10,8 +10,8 @@ SECTIONS {
 #IF ESP_HAL_CONFIG_USE_RTC_FAST_HOT_LD_HOOK
     /* `.rtc_fast.hot` first, then `.rtc_fast.text`: the span from the
        region's start to the end of the code, the alignment between the two
-       included. */
-    . = . + (ADDR(.rtc_fast.text) + SIZEOF(.rtc_fast.text) - ORIGIN(RTC_FAST_RWTEXT));
+       included — a number, not an address in `.rtc_fast.text`. */
+    . = . + ABSOLUTE(ADDR(.rtc_fast.text) + SIZEOF(.rtc_fast.text) - ORIGIN(RTC_FAST_RWTEXT));
 #ELSE
     . = . + SIZEOF(.rtc_fast.text);
 #ENDIF
