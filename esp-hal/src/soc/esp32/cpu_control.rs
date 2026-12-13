@@ -144,11 +144,6 @@ fn enable_cache(core: Cpu) {
 }
 
 pub(crate) fn start_core1(entry_point: *const u32) {
-    // The APP CPU's cache block holds code (`app-cpu-cache-as-iram`): its cache
-    // must stay off, and the core with it.
-    if cfg!(app_cpu_cache_as_iram) {
-        panic!("app-cpu-cache-as-iram: the APP CPU's cache block is IRAM, its core cannot start");
-    }
     let dport_control = DPORT::regs();
 
     flush_cache(Cpu::AppCpu);

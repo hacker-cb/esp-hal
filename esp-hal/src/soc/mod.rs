@@ -92,6 +92,14 @@ fn hal_main(a0: usize, a1: usize, a2: usize) -> ! {
     }
 }
 
+// Each option takes its code out of where the bootloader loads it, and only
+// `__post_init`, which comes with `rt`, puts it back.
+#[cfg(all(
+    any(app_cpu_cache_as_iram, use_rtc_fast_hot_ld_hook),
+    not(feature = "rt")
+))]
+compile_error!("app-cpu-cache-as-iram and use_rtc_fast_hot_ld_hook need the `rt` feature");
+
 #[cfg(all(xtensa, feature = "rt"))]
 mod xtensa {
     use core::arch::{global_asm, naked_asm};
@@ -106,9 +114,15 @@ mod xtensa {
     /// Copies the code linked to run from memory the second-stage bootloader
     /// does not load it into — the APP CPU's cache block
     /// (`app-cpu-cache-as-iram`), RTC FAST memory (`use_rtc_fast_hot_ld_hook`)
-    /// — in from its image in flash, a word at a time, before `main`. Called
-    /// by `__post_init`; nothing runs from either before it returns.
+    /// — in from its image in flash, before `main`. `__post_init` calls it
+    /// first; code the hooks name must not run before it returns.
     extern "C" fn __init_hot_text() {
+        #[cfg(any(app_cpu_cache_as_iram, use_rtc_fast_hot_ld_hook))]
+        unsafe extern "C" {
+            // `xtensa-lx-rt`'s word-by-word copy of `.data`: instruction
+            // memory takes no access narrower than a word.
+            fn _xtensa_lx_rt_copy(src: *const u32, dst: *mut u32, end: *const u32);
+        }
         #[cfg(app_cpu_cache_as_iram)]
         {
             unsafe extern "C" {
@@ -116,11 +130,12 @@ mod xtensa {
                 static _appcache_text_end: u32;
                 static _appcache_text_load: u32;
             }
-            // SAFETY: the linker placed the block's code for its addresses and
-            // its image after `.rodata`, both word-aligned; the block is IRAM
-            // nothing else uses while the APP CPU's cache stays off.
+            // SAFETY: the copy runs in assembly, from the block's image after
+            // `.rodata` to the addresses the linker placed its code for, both
+            // word-aligned; nothing else uses the block while the APP CPU's
+            // cache stays off.
             unsafe {
-                copy_words(
+                _xtensa_lx_rt_copy(
                     &raw const _appcache_text_load,
                     (&raw const _appcache_text_start).cast_mut(),
                     &raw const _appcache_text_end,
@@ -134,29 +149,24 @@ mod xtensa {
                 static _rtc_fast_hot_end: u32;
                 static _rtc_fast_hot_load: u32;
             }
-            // SAFETY: as above, for RTC FAST memory below `.rtc_fast.text`,
-            // whose data the linker places after both.
+            // SAFETY: as above, for RTC FAST memory below `.rtc_fast.text`;
+            // the data bus's dummy pads the data past both
+            // (`fixups/rtc_fast_rwdata_dummy.x`).
             unsafe {
-                copy_words(
+                _xtensa_lx_rt_copy(
                     &raw const _rtc_fast_hot_load,
                     (&raw const _rtc_fast_hot_start).cast_mut(),
                     &raw const _rtc_fast_hot_end,
                 );
             }
         }
-    }
-
-    /// Copies the words from `src` to `dst` until `end`, with word accesses:
-    /// instruction memory takes no others.
-    #[cfg(any(app_cpu_cache_as_iram, use_rtc_fast_hot_ld_hook))]
-    unsafe fn copy_words(mut src: *const u32, mut dst: *mut u32, end: *const u32) {
-        while dst.cast_const() < end {
-            // SAFETY: the caller's ranges, word-aligned.
-            unsafe {
-                dst.write_volatile(src.read_volatile());
-                dst = dst.add(1);
-                src = src.add(1);
-            }
+        // The code went in through the data bus and is fetched through the
+        // instruction bus: wait for the writes, then drop whatever the
+        // pipeline fetched before them.
+        #[cfg(any(app_cpu_cache_as_iram, use_rtc_fast_hot_ld_hook))]
+        // SAFETY: barriers alone, no memory or register touched.
+        unsafe {
+            core::arch::asm!("memw", "isync", options(nostack));
         }
     }
 

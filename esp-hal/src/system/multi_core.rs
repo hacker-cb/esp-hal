@@ -243,6 +243,13 @@ impl<'d> CpuControl<'d> {
         F: FnOnce(),
         F: Send + 'a,
     {
+        // The APP CPU's cache block holds code (`app-cpu-cache-as-iram`): its
+        // cache must stay off, and the core with it. Before anything is set up
+        // for the core, so nothing of `entry` is left behind.
+        if cfg!(app_cpu_cache_as_iram) {
+            panic!("app-cpu-cache-as-iram: the APP CPU's cache block is IRAM, its core cannot start");
+        }
+
         if !crate::debugger::debugger_connected() && is_running(Cpu::AppCpu) {
             return Err(Error::CoreAlreadyRunning);
         }
