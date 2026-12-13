@@ -103,6 +103,63 @@ mod xtensa {
         false
     }
 
+    /// Copies the code linked to run from memory the second-stage bootloader
+    /// does not load it into — the APP CPU's cache block
+    /// (`app-cpu-cache-as-iram`), RTC FAST memory (`use_rtc_fast_hot_ld_hook`)
+    /// — in from its image in flash, a word at a time, before `main`. Called
+    /// by `__post_init`; nothing runs from either before it returns.
+    extern "C" fn __init_hot_text() {
+        #[cfg(app_cpu_cache_as_iram)]
+        {
+            unsafe extern "C" {
+                static _appcache_text_start: u32;
+                static _appcache_text_end: u32;
+                static _appcache_text_load: u32;
+            }
+            // SAFETY: the linker placed the block's code for its addresses and
+            // its image after `.rodata`, both word-aligned; the block is IRAM
+            // nothing else uses while the APP CPU's cache stays off.
+            unsafe {
+                copy_words(
+                    &raw const _appcache_text_load,
+                    (&raw const _appcache_text_start).cast_mut(),
+                    &raw const _appcache_text_end,
+                );
+            }
+        }
+        #[cfg(use_rtc_fast_hot_ld_hook)]
+        {
+            unsafe extern "C" {
+                static _rtc_fast_hot_start: u32;
+                static _rtc_fast_hot_end: u32;
+                static _rtc_fast_hot_load: u32;
+            }
+            // SAFETY: as above, for RTC FAST memory below `.rtc_fast.text`,
+            // whose data the linker places after both.
+            unsafe {
+                copy_words(
+                    &raw const _rtc_fast_hot_load,
+                    (&raw const _rtc_fast_hot_start).cast_mut(),
+                    &raw const _rtc_fast_hot_end,
+                );
+            }
+        }
+    }
+
+    /// Copies the words from `src` to `dst` until `end`, with word accesses:
+    /// instruction memory takes no others.
+    #[cfg(any(app_cpu_cache_as_iram, use_rtc_fast_hot_ld_hook))]
+    unsafe fn copy_words(mut src: *const u32, mut dst: *mut u32, end: *const u32) {
+        while dst.cast_const() < end {
+            // SAFETY: the caller's ranges, word-aligned.
+            unsafe {
+                dst.write_volatile(src.read_volatile());
+                dst = dst.add(1);
+                src = src.add(1);
+            }
+        }
+    }
+
     extern "C" fn __init_persistent() -> bool {
         matches!(
             crate::system::reset_reason(),
@@ -129,6 +186,7 @@ mod xtensa {
     global_asm!(
         "
         .literal sym_init_persistent, {__init_persistent}
+        .literal sym_init_hot_text, {__init_hot_text}
         .literal sym_xtensa_lx_rt_zero_fill, {_xtensa_lx_rt_zero_fill}
 
         .literal sym_rtc_fast_bss_start, {_rtc_fast_bss_start}
@@ -142,6 +200,7 @@ mod xtensa {
         .literal sym_rtc_slow_persistent_start, {_rtc_slow_persistent_start}
         ",
         __init_persistent = sym __init_persistent,
+        __init_hot_text = sym __init_hot_text,
         _xtensa_lx_rt_zero_fill = sym _xtensa_lx_rt_zero_fill,
 
         _rtc_fast_bss_end = sym _rtc_fast_bss_end,
@@ -162,6 +221,9 @@ mod xtensa {
         naked_asm!(
             "
             entry  a1, 0x10                            // 4 words for callx4 spill area
+
+            l32r   a3, sym_init_hot_text               // Copy the code run from internal
+            callx4 a3                                  // memory the bootloader does not load
 
             l32r   a2, sym_xtensa_lx_rt_zero_fill      // Pre-load address of zero-fill function
 

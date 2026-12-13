@@ -15,7 +15,12 @@ RESERVE_DRAM = 0;
 /* Specify main memory areas */
 MEMORY
 {
+#IF ESP_HAL_CONFIG_APP_CPU_CACHE_AS_IRAM
+  reserved_cache_seg     : ORIGIN = 0x40070000, len = 32k /* SRAM0; the PRO CPU's flash cache */
+  app_cache_iram_seg ( RX ) : ORIGIN = 0x40078000, len = 32k /* SRAM0; the APP CPU's cache block, its cache off */
+#ELSE
   reserved_cache_seg     : ORIGIN = 0x40070000, len = 64k /* SRAM0; reserved for usage as flash cache*/
+#ENDIF
   vectors_seg ( RX )     : ORIGIN = 0x40080000, len =  1k /* SRAM0 */
   iram_seg ( RX )        : ORIGIN = 0x40080400, len = 128k-0x400 /* SRAM0 */
 

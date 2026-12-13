@@ -10,6 +10,8 @@ SECTIONS {
   INCLUDE "rwdata.x"
 }
 INCLUDE "rodata.x"
+/* Before `.text`, so the hooks' patterns take their code first. */
+INCLUDE "hot_text.x"
 INCLUDE "text.x"
 INCLUDE "rtc_fast.x"
 INCLUDE "rtc_slow.x"

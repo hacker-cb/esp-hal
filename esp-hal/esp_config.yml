@@ -219,6 +219,25 @@ options:
     default:
       - value: false
 
+  - name: app-cpu-cache-as-iram
+    description: "Use the APP CPU's cache block (0x4007_8000, 32 KB) as IRAM for the code
+      'appcache_hook.x' names (`.appcache.text`): linked there, stored in flash after
+      `.rodata` and copied in before `main`. The APP CPU's cache stays off, so the second
+      core cannot be started. The second-stage bootloader runs from that block: an image's
+      `.appcache.text` must be moved to its load address before it is flashed."
+    default:
+      - value: false
+    active: "esp32"
+
+  - name: use_rtc_fast_hot_ld_hook
+    description: "Link the code 'rtc_fast_hot_hook.x' names into RTC FAST memory
+      (`.rtc_fast.hot`): stored in flash after `.rodata` and copied in before `main` at
+      every start, a wake from deep sleep among them. An image's `.rtc_fast.hot` must be
+      moved to its load address before it is flashed."
+    default:
+      - value: false
+    active: "esp32"
+
   - name: clear-crypto-secrets
     description: "Clear secret material (keys, exponents, intermediate results) from
       the crypto accelerator registers after each operation. Disabling

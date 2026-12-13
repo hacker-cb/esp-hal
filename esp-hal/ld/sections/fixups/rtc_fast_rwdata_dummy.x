@@ -7,7 +7,11 @@ SECTIONS {
   .rtc_fast.dummy (NOLOAD) :
   {
     _rtc_dummy_start = ABSOLUTE(.); /* needed to make section proper size */
+#IF ESP_HAL_CONFIG_USE_RTC_FAST_HOT_LD_HOOK
+    . = . + SIZEOF(.rtc_fast.hot) + SIZEOF(.rtc_fast.text);
+#ELSE
     . = . + SIZEOF(.rtc_fast.text);
+#ENDIF
     _rtc_dummy_end = ABSOLUTE(.); /* needed to make section proper size */
   } > RTC_FAST_RWDATA
 }
