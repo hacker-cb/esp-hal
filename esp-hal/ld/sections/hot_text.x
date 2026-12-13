@@ -25,6 +25,10 @@ SECTIONS {
     INCLUDE "rtc_fast_hot_hook.x"
     . = ALIGN(4);
     _rtc_fast_hot_end = ABSOLUTE(.);
+    /* Up to `.rtc_fast.text`'s alignment, so that it starts where this
+       ends and the data bus's dummy pads past both by their sizes
+       (`fixups/rtc_fast_rwdata_dummy.x`). */
+    . = ALIGN(ALIGNOF(.rtc_fast.text));
   } > RTC_FAST_RWTEXT AT > RODATA
   _rtc_fast_hot_load = LOADADDR(.rtc_fast.hot);
 #ENDIF

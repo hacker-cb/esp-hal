@@ -8,10 +8,10 @@ SECTIONS {
   {
     _rtc_dummy_start = ABSOLUTE(.); /* needed to make section proper size */
 #IF ESP_HAL_CONFIG_USE_RTC_FAST_HOT_LD_HOOK
-    /* `.rtc_fast.hot` first, then `.rtc_fast.text`: the span from the
-       region's start to the end of the code, the alignment between the two
-       included — a number, not an address in `.rtc_fast.text`. */
-    . = . + ABSOLUTE(ADDR(.rtc_fast.text) + SIZEOF(.rtc_fast.text) - ORIGIN(RTC_FAST_RWTEXT));
+    /* `.rtc_fast.hot` first, padded to `.rtc_fast.text`'s alignment
+       (`hot_text.x`), then `.rtc_fast.text` right after it: their sizes
+       are the span of the code. */
+    . = . + SIZEOF(.rtc_fast.hot) + SIZEOF(.rtc_fast.text);
 #ELSE
     . = . + SIZEOF(.rtc_fast.text);
 #ENDIF
