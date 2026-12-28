@@ -203,6 +203,23 @@ impl InterruptHandler {
 
 const STATUS_WORDS: usize = property!("interrupts.status_registers");
 
+/// [`Interrupt::MASK`], with one word per status register.
+///
+/// In RAM, because the interrupt dispatchers read it on every interrupt, and a flash driver that
+/// leaves interrupts enabled runs them while the flash cache is off. As a constant, the compiler
+/// places it in `.rodata`.
+#[crate::ram]
+static STATUS_MASK: [u32; STATUS_WORDS] = {
+    // `Interrupt::MASK` and the status registers can have different word counts.
+    let mut mask = [0; STATUS_WORDS];
+    let mut word = 0;
+    while word < STATUS_WORDS && word < Interrupt::MASK.len() {
+        mask[word] = Interrupt::MASK[word];
+        word += 1;
+    }
+    mask
+};
+
 /// Representation of peripheral-interrupt status bits.
 #[derive(Clone, Copy, Default, Debug)]
 #[instability::unstable]
@@ -271,10 +288,8 @@ impl InterruptStatus {
     pub fn current() -> InterruptStatus {
         let cpu = Cpu::current();
         InterruptStatus {
-            // `Interrupt::MASK` and the status registers can have different word counts.
             status: core::array::from_fn(|word| {
-                Self::interrupt_status_word(cpu, word)
-                    & Interrupt::MASK.get(word).copied().unwrap_or(0)
+                Self::interrupt_status_word(cpu, word) & STATUS_MASK[word]
             }),
         }
     }
