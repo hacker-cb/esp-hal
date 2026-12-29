@@ -1325,6 +1325,32 @@ impl<'d> SdHostController<'d> {
         Ok(this)
     }
 
+    /// Brings the controller back to how [`Self::new`] leaves it, its slots kept
+    /// and their pins as they are: after a card stopped answering in the middle
+    /// of a command, which the controller goes on waiting for.
+    ///
+    /// Nothing may be under way on either slot. The bus settings of the slots
+    /// are applied again at their next operation.
+    pub fn reset(&self) {
+        let interrupts = SDHOST::regs().ctrl().read().int_enable().bit_is_set();
+        let config = SETTINGS.with(|s| {
+            for slot in &mut s.slots {
+                slot.dirty = true;
+            }
+            s.module
+        });
+        chip_specific::set_module_clock(config.clock_source, config.module_div);
+        self.reset_engine();
+        let r = SDHOST::regs();
+        r.tmout().write(|w| unsafe {
+            w.response_timeout().bits(0xFF);
+            w.data_timeout().bits(0xFF_FFFF)
+        });
+        r.rintsts().write(|w| unsafe { w.bits(0xFFFF_FFFF) });
+        r.idsts().write(|w| unsafe { w.bits(0xFFFF_FFFF) });
+        r.ctrl().modify(|_, w| w.int_enable().bit(interrupts));
+    }
+
     /// Resets the controller, FIFO and DMA blocks, waiting for self-clear.
     fn reset_engine(&self) {
         let r = SDHOST::regs();
