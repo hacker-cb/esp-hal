@@ -328,7 +328,7 @@ impl From<BlockingError> for MmcError {
 
 impl From<Error> for MmcError {
     fn from(error: Error) -> Self {
-        warn!("{:?}", error);
+        debug!("{:?}", error);
         match error {
             Error::ResponseTimeout | Error::DataTimeout | Error::Timeout | Error::NoCard => {
                 MmcError::Timeout
