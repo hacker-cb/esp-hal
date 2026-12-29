@@ -1363,7 +1363,7 @@ impl<'d> SdHostController<'d> {
         // A reset timeout means the controller never left reset; there is no
         // matching `ConfigError` and the first card command would surface it
         // as a timeout regardless, so this is best-effort.
-        let _ = poll_until_timeout(Duration::from_millis(100), || {
+        let _ = poll_until_timeout(SPIN_LIMIT, || {
             let c = r.ctrl().read();
             !c.controller_reset().bit_is_set()
                 && !c.fifo_reset().bit_is_set()
