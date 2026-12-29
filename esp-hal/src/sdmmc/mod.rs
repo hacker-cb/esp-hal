@@ -354,8 +354,13 @@ impl From<DmaBufError> for MmcError {
     }
 }
 
-/// Spin-poll bound for self-clearing hardware bits.
+/// Spin-poll bound for what a card may take long over, in blocking mode.
 const POLL_LIMIT: u32 = 1_000_000;
+/// Longest spin on what the controller does itself: it takes a command, resets
+/// its FIFO or sends the 80 clocks of the init sequence, 200 us at 400 kHz.
+/// Async operations spin on these too, so it bounds how long they hold the
+/// executor.
+const SPIN_LIMIT: Duration = Duration::from_millis(1);
 
 // `rintsts` event bits (see `sdmmc_ll.h` `SDMMC_LL_EVENT_*`).
 const EVT_RESP_ERR: u32 = 1 << 1;
@@ -586,7 +591,9 @@ impl EngineSession {
         });
         wait_command_accepted()?;
 
-        let result = poll_until(|| r.rintsts().read().bits() & EVT_CMD_DONE != 0);
+        let result = poll_until_timeout(SPIN_LIMIT, || {
+            r.rintsts().read().bits() & EVT_CMD_DONE != 0
+        });
         if result.is_ok() {
             r.rintsts().write(|w| unsafe { w.bits(EVT_CMD_DONE) });
         }
@@ -1915,9 +1922,10 @@ impl<'d, const S: u8> sdio::MmcBus for Slot<'d, S, Async> {
     }
 
     async fn init_idle(&mut self, hz: u32) -> Result<(), MmcError> {
-        let mut session = lock_engine(slot_id(S)).await?;
+        let mut session = ENGINE.lock().await;
         self.validate_pins().map_err(|_| MmcError::Other)?;
         self.set_bus_low_level(BusWidth::Bit1, hz)?;
+        session.select_and_apply(slot_id(S))?;
         session.send_init_sequence(slot_id(S))?;
         Ok(())
     }
@@ -2011,7 +2019,8 @@ fn poll_until_timeout(timeout: Duration, mut ready: impl FnMut() -> bool) -> Res
     let start = Instant::now();
     while !ready() {
         if start.elapsed() > timeout {
-            return Err(Error::Timeout);
+            // An interrupt may have taken all of the time since the check.
+            return if ready() { Ok(()) } else { Err(Error::Timeout) };
         }
     }
     Ok(())
@@ -2020,18 +2029,19 @@ fn poll_until_timeout(timeout: Duration, mut ready: impl FnMut() -> bool) -> Res
 /// Spins until the CIU accepts the command (`start_cmd` self-clears).
 fn wait_command_accepted() -> Result<(), Error> {
     let r = SDHOST::regs();
-    for _ in 0..POLL_LIMIT {
-        if !r.cmd().read().start_cmd().bit_is_set() {
-            return Ok(());
-        }
-        // Hardware-locked error: clear and report.
-        const HW_LOCKED: u32 = 1 << 12;
-        if (r.rintsts().read().bits() & HW_LOCKED) != 0 {
-            r.rintsts().write(|w| unsafe { w.bits(HW_LOCKED) });
-            return Err(Error::Timeout);
-        }
+    // Hardware-locked error: clear and report.
+    const HW_LOCKED: u32 = 1 << 12;
+    let mut locked = false;
+    poll_until_timeout(SPIN_LIMIT, || {
+        let accepted = !r.cmd().read().start_cmd().bit_is_set();
+        locked = !accepted && r.rintsts().read().bits() & HW_LOCKED != 0;
+        accepted || locked
+    })?;
+    if locked {
+        r.rintsts().write(|w| unsafe { w.bits(HW_LOCKED) });
+        return Err(Error::Timeout);
     }
-    Err(Error::Timeout)
+    Ok(())
 }
 
 /// Masks interrupts, tears down the IDMAC and clears transfer state.
@@ -2312,7 +2322,7 @@ fn fill_descriptors(mut ring: DmaAlignedMut<'_, [Desc; RING_LEN]>, t: &mut Trans
 fn reset_transfer() -> Result<(), Error> {
     let r = SDHOST::regs();
     r.ctrl().modify(|_, w| w.fifo_reset().set_bit());
-    let res = poll_until(|| !r.ctrl().read().fifo_reset().bit_is_set());
+    let res = poll_until_timeout(SPIN_LIMIT, || !r.ctrl().read().fifo_reset().bit_is_set());
 
     r.rintsts()
         .write(|w| unsafe { w.bits(!(EVT_IO_SLOT0 | EVT_IO_SLOT1)) });
