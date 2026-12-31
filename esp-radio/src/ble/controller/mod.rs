@@ -67,6 +67,29 @@ impl<'d> BleConnector<'d> {
         })
     }
 
+    /// Stops the controller and starts it again with `config`, in place: for a controller that no
+    /// longer serves its links and that an HCI reset does not bring back.
+    ///
+    /// Every link is lost and so is what the controller was asked for and has not answered; the
+    /// host has to reset it (HCI Reset) and set it up as at its start. The PHY stays up, so its
+    /// calibration is not repeated.
+    ///
+    /// Blocks while the controller stops and starts. Do not call it from an interrupt.
+    #[instability::unstable]
+    pub fn restart(&self, config: Config) -> Result<(), BleInitError> {
+        config.validate()?;
+
+        // Held over the restart: this connector's own guard keeps the PHY up, and the one the new
+        // start takes goes again.
+        crate::ble::ble_deinit();
+        crate::ble::clear_bt_state();
+        core::mem::drop(crate::ble::ble_init(&config));
+        // Whoever waits for a packet of the old controller looks again.
+        hci_read_data_available();
+
+        Ok(())
+    }
+
     /// Read the next HCI packet from the BLE controller.
     #[instability::unstable]
     pub fn next(&mut self, buf: &mut [u8]) -> Result<usize, BleConnectorError> {
